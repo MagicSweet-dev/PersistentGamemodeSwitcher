@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "persistentgamemodeswitcher-gametest",
+  "version": "0.0.0",
+  "name": "PersistentGamemodeSwitcher (GameTests)",
+  "environment": "client",
+  "entrypoints": {
+    "fabric-client-gametest": [
+      "com.magicsweet.fabric.persistentgamemodeswitcher.gametest.SampleTest"
+    ]
+  }
+}

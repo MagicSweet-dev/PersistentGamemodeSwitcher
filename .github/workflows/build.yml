@@ -2,7 +2,7 @@ name: Tag and release
 
 on:
   push:
-    branches: [ main, feat/* ]
+    branches: [main, feature/*, fix/*]
 
 
 permissions:
@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
 
     steps:
       - uses: actions/checkout@v4
@@ -26,16 +27,34 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
+          
           version="$(
             yq --input-format=properties \
               -r '.mod_version' gradle.properties
           )"
-
+          
           test -n "$version"
           test "$version" != "null"
-
+          
+          branch="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          
+          if [[ "$branch" != "main" ]]; then
+            # Strip the prefix (feature/, fix/, etc.) if there is one
+            name="${branch#*/}"
+            sanitized="$(
+              printf '%s' "$name" \
+                | tr '[:upper:]' '[:lower:]' \
+                | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g'
+            )"
+            test -n "$sanitized"
+            version="${version}-pre-${sanitized}"
+            prerelease=true
+          else
+            prerelease=false
+          fi
+          
           echo "tag=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
       - name: Replace tag
         env:
@@ -45,8 +64,35 @@ jobs:
           git tag --force "$TAG" "$GITHUB_SHA"
           git push origin --force "refs/tags/$TAG"
 
-  build:
-    needs: tag
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: "25"
+          distribution: temurin
+          cache: gradle
+
+      - name: Make Gradle executable
+        run: chmod +x ./gradlew
+
+      - name: Install software rendering
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 \
+            mesa-vulkan-drivers libvulkan1 libflite1
+
+      - name: Run client GameTests
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" ./gradlew runClientGameTest
+
+  release:
+    needs: [tag, test]
     runs-on: ubuntu-latest
 
     steps:
@@ -73,4 +119,6 @@ jobs:
           tag: ${{ needs.tag.outputs.tag }}
           allowUpdates: true
           replacesArtifacts: true
-          artifacts: "build/libs/*-fabric.jar"
+          prerelease: ${{ needs.tag.outputs.prerelease }}
+          makeLatest: ${{ needs.tag.outputs.prerelease != 'true' }}
+          artifacts: "versions/**/build/libs/*.jar"
